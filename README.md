@@ -10,7 +10,7 @@ visionqc/
 ├── docs/                # 设计文档（01 需求架构 / 02 数据库 / 03 状态机 / 04 API / 05 前端结构 / 06 设计取舍与实现说明）
 ├── scripts/             # e2e-upload-regression.ps1、e2e-review-workflow.ps1 端到端脚本
 ├── backend/             # Spring Boot 3 + Java 17 + JPA + Flyway + Spring Security
-├── frontend/            # Vue 3 + Vite + Pinia + Element Plus + ECharts + Fabric.js
+├── frontend/            # Vue 3 + Vite + TypeScript（strict，vue-tsc 守构建）+ Pinia + Element Plus + ECharts + Fabric.js
 ├── .env.example         # 本地演示环境变量模板（复制为 .env）
 └── docker-compose.yml   # MySQL + 后端 + 前端
 ```

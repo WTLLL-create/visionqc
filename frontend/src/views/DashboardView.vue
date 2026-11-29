@@ -13,23 +13,28 @@
   </el-card>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import * as echarts from 'echarts'
-import { getStatsOverview, getDefectDistribution } from '../api'
+import { getDefectDistribution, getStatsOverview } from '../api'
+
+interface OverviewCard {
+  title: string
+  value: number | string // 接口返回前用占位符
+}
 
 const loading = ref(false)
-const cards = ref([
+const cards = ref<OverviewCard[]>([
   { title: '图片总数', value: '-' },
   { title: '已审核', value: '-' },
   { title: '待审核', value: '-' },
   { title: '缺陷图片数', value: '-' }
 ])
 
-const pieEl = ref()
-let pieChart = null
+const pieEl = ref<HTMLDivElement>()
+let pieChart: echarts.ECharts | null = null
 
-function resize() {
+function resize(): void {
   pieChart?.resize()
 }
 
@@ -43,21 +48,23 @@ onMounted(async () => {
     cards.value[3].value = s.defectImages
   } catch { /* 概览失败保留占位，不打断页面 */ }
   try {
-    pieChart = echarts.init(pieEl.value)
-    const dist = await getDefectDistribution()
-    pieChart.setOption({
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0 },
-      series: [{
-        type: 'pie',
-        radius: ['38%', '62%'],
-        center: ['50%', '44%'],
-        itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
-        label: { formatter: '{b}: {c}' },
-        data: dist.map((d) => ({ name: d.category, value: d.count }))
-      }]
-    })
-    window.addEventListener('resize', resize)
+    if (pieEl.value) {
+      pieChart = echarts.init(pieEl.value)
+      const dist = await getDefectDistribution()
+      pieChart.setOption({
+        tooltip: { trigger: 'item' },
+        legend: { bottom: 0 },
+        series: [{
+          type: 'pie',
+          radius: ['38%', '62%'],
+          center: ['50%', '44%'],
+          itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
+          label: { formatter: '{b}: {c}' },
+          data: dist.map((d) => ({ name: d.category, value: d.count }))
+        }]
+      })
+      window.addEventListener('resize', resize)
+    }
   } finally {
     loading.value = false
   }

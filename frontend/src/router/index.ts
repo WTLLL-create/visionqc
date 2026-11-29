@@ -1,12 +1,22 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import type { Role } from '../api/types'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** 无需登录即可访问 */
+    public?: boolean
+    /** 允许访问的角色；缺省 = 登录即可 */
+    roles?: Role[]
+  }
+}
 
 /**
  * 路由表与 docs/05-前端页面结构.md 一致。
  * meta.roles：允许访问的角色；空 = 登录即可。
  * 路由守卫与后端 SecurityConfig 双层校验——前端拦截只是体验，后端才是权威。
  */
-const routes = [
+const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
   {
     path: '/',

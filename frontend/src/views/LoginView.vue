@@ -18,24 +18,26 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { login } from '../api/auth'
 import { useAuthStore } from '../stores/auth'
+import type { LoginRequest } from '../api/types'
 
 const router = useRouter()
 const auth = useAuthStore()
-const formRef = ref()
+const formRef = ref<FormInstance>()
 const loading = ref(false)
-const form = reactive({ username: '', password: '' })
-const rules = {
+const form = reactive<LoginRequest>({ username: '', password: '' })
+const rules: FormRules<LoginRequest> = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
 }
 
-async function onLogin() {
+async function onLogin(): Promise<void> {
+  if (!formRef.value) return
   await formRef.value.validate()
   loading.value = true
   try {

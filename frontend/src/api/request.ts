@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '../router'
 
@@ -15,7 +15,7 @@ const request = axios.create({
   withCredentials: true
 })
 
-function readCookie(name) {
+function readCookie(name: string): string | null {
   const match = document.cookie.match(new RegExp('(^|; )' + name + '=([^;]*)'))
   return match ? decodeURIComponent(match[2]) : null
 }
@@ -32,10 +32,21 @@ request.interceptors.request.use((config) => {
   return config
 })
 
+interface ApiErrorBody {
+  message?: string
+}
+
+interface ApiError {
+  response?: {
+    status: number
+    data?: ApiErrorBody
+  }
+}
+
 request.interceptors.response.use(
   (res) => res.data,
-  (err) => {
-    const resp = err.response
+  (err: unknown) => {
+    const resp = (err as ApiError).response
     let msg = '网络异常，请稍后重试'
     if (resp) {
       msg = resp.data?.message || `请求失败(${resp.status})`
@@ -59,9 +70,21 @@ request.interceptors.response.use(
   }
 )
 
-/** 获取/刷新 CSRF 令牌（登录及任何写操作前调用一次） */
-export async function ensureCsrf() {
-  await request.get('/auth/csrf')
+/**
+ * 响应拦截器已经返回 res.data，所以这里的泛型描述的是响应体而不是 AxiosResponse。
+ * 各 api 模块通过这个接口拿到精确的返回类型。
+ */
+export interface ApiClient {
+  get<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>
+  post<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  put<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  patch<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  delete<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>
 }
 
-export default request
+export default request as unknown as ApiClient
+
+/** 获取/刷新 CSRF 令牌（登录及任何写操作前调用一次） */
+export async function ensureCsrf(): Promise<void> {
+  await request.get('/auth/csrf')
+}
