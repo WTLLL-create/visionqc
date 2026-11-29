@@ -22,7 +22,8 @@ function isAuthUser(value: unknown): value is AuthUser {
     typeof candidate.id === 'number' &&
     typeof candidate.username === 'string' &&
     typeof candidate.displayName === 'string' &&
-    Array.isArray(candidate.roles)
+    Array.isArray(candidate.roles) &&
+    candidate.roles.every((role) => typeof role === 'string')
   )
 }
 
