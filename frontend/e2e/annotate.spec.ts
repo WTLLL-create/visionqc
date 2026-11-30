@@ -323,4 +323,57 @@ test.describe('审核预览', () => {
 
     await page.screenshot({ path: testInfo.outputPath('review-preview.png'), fullPage: true })
   })
+
+  test('驳回后质检员回到标注页，原标注还在且能继续保存', async ({ page }) => {
+    const state = createState({
+      task: {
+        id: 1,
+        imageId: 500,
+        inspectorId: 2,
+        reviewerId: 3,
+        status: 'SUBMITTED',
+        version: 2,
+        remark: null,
+        createdAt: '2026-11-01T09:00:00',
+        updatedAt: '2026-11-01T10:00:00'
+      },
+      annotations: [annotationAt(0.2, 0.3, 0.25, 0.15)]
+    })
+    await installMockApi(page, state)
+    await seedUser(page, REVIEWER)
+    await page.goto('/review')
+    await page.getByRole('button', { name: '查看 / 审核' }).click()
+    await expect(page.locator('.el-drawer')).toBeVisible()
+
+    await page.getByRole('button', { name: '驳回', exact: true }).click()
+    await page.getByPlaceholder('请填写驳回原因（必填）').fill('框贴边了，请重新标注')
+    await page.getByRole('button', { name: '确认驳回' }).click()
+    await expect.poll(() => state.task.status).toBe('REJECTED')
+
+    // 换回质检员身份，重新进入标注页。
+    // 注意 addInitScript 每次导航都会重放，这里补一条后注册的脚本覆盖前面的审核员身份。
+    await page.addInitScript(() => {
+      sessionStorage.setItem('vqc-user', JSON.stringify({
+        id: 2, username: 'inspector', displayName: '质检员', roles: ['INSPECTOR']
+      }))
+    })
+    await page.goto('/annotate/1')
+    await waitForCanvas(page)
+
+    await expect(page.locator('.status .el-tag').first()).toContainText('REJECTED（可编辑）')
+    await expect(page.locator('.rect-sub')).toHaveCount(1)
+
+    // 补一个框再保存：确认驳回后的修改能正常落库
+    const box = await canvasBox(page)
+    const vp = fitViewport(box)
+    await page.getByRole('button', { name: '绘制矩形' }).click()
+    await dragOnCanvas(
+      page,
+      { x: box.x + sceneToScreen(400, 400, vp).x, y: box.y + sceneToScreen(400, 400, vp).y },
+      { x: box.x + sceneToScreen(600, 520, vp).x, y: box.y + sceneToScreen(600, 520, vp).y }
+    )
+    await page.getByRole('button', { name: '保存标注' }).click()
+    await expect.poll(() => state.savedPayloads.length).toBe(1)
+    expect(state.savedPayloads[0]).toHaveLength(2)
+  })
 })

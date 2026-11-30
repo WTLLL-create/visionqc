@@ -61,7 +61,7 @@
 - `e2e/support/png.ts`：手写 PNG 编码器生成固定 800×600 网格底图，不引第三方依赖，像素每次一致。
 - `e2e/support/mock-api.ts`：用 `page.route` 固定接口返回（任务、图片二进制、类别、标注读写、审核动作），并记录每次保存的 payload。
 - `e2e/support/canvas.ts`：复刻 `fitView` 的换算、解析右侧列表的 `x=…,y=…` 文本、等待 `data-ready` 与两帧渲染。
-- `e2e/annotate.spec.ts`：8 条用例。
+- `e2e/annotate.spec.ts`：9 条用例。
 
 ### 用例与断言
 
@@ -75,12 +75,13 @@
 | 换窗口尺寸回读 | 1280×800 画、1680×960 回读，画布宽度确实变了，归一化坐标不变 |
 | 审核预览坐标 | 预览层 `.defect-box` 相对图片的 left/top/width/height 比例与 `xNorm/yNorm/wNorm/hNorm` 误差 <0.01 |
 | 保存失败重试 | 后端 500 时弹错误提示、画布标注不丢、payload 未提交；再点保存成功 |
+| 驳回后继续修改 | 审核页填原因驳回 → 状态 REJECTED；换回质检员进标注页，原框仍在且可编辑，补框保存后 payload 为 2 个框 |
 
 ### 边界说明
 
 后端接口是 route mock，不是真实后端联调。这样能稳定验证前端坐标链路与交互，后端的落库精度、权限、状态机由 40 项 Java 测试覆盖，两边是分开验证的，报告里不合并成"全链路已验证"。
 
-产物：`frontend/test-results/<用例>/trace.zip`（8 份，`--trace on` 那轮）、`annotate-saved.png`、`review-preview.png`。目录已 gitignore。
+产物：`frontend/test-results/<用例>/trace.zip`（9 份，`--trace on` 那轮）、`annotate-saved.png`、`review-preview.png`。目录已 gitignore。
 
 ## 4. 改动三：文件状态与异常恢复
 
@@ -115,7 +116,7 @@
 | 前端类型 | `npm run typecheck` | 0 错误 |
 | 前端构建 | `npm run build` | 成功（有 echarts 造成的 >500kB chunk 警告，非错误） |
 | 依赖一致性 | `npm ci` | 183 包，lockfile 与 package.json 一致 |
-| 浏览器验收 | `npx playwright test` | 8 通过 / 0 失败，约 11s |
+| 浏览器验收 | `npx playwright test` | 9 通过 / 0 失败，约 12s |
 | Workflow 语法 | PyYAML 解析 | 两个 job、push/PR 触发器均正确 |
 | CI 远端 | GitHub Actions run #1（提交 5f98552） | 成功，1m16s，两个 job 均绿 |
 
@@ -126,7 +127,7 @@
 3. **只测了 Chromium**。Safari / Firefox 未测，Canvas 事件在触屏设备上的行为也未测。
 4. **"上传中重启"是定时任务兜底验证**，不是真的 kill -9 进程注入；进程被杀时正在写的暂存文件在 1 小时后才会被清。
 5. **大图性能未测**。上限 25MP，Fabric 在这种尺寸下的缩放帧率没有数据。
-6. **驳回重提的 UI 路径没有 E2E**，只有后端状态机测试（`ReviewWorkflowIntegrationTest`、`TaskStatusTest`）。
+6. **审核通过与再次提交的 UI 路径没有单独 E2E**：驳回→回标注页→补框保存已覆盖，通过（approve）与 SUBMITTED 之后的再次提交只有后端状态机测试（`ReviewWorkflowIntegrationTest`、`TaskStatusTest`）。
 7. **并发重复上传**只有数据库唯一约束兜底，没有并行请求的测试。
 
 ## 8. 三个可以如实写进简历的亮点
@@ -136,7 +137,7 @@
 问题：画布缩放/平移后坐标容易漂，审核预览和标注页对不上。
 技术：TypeScript 类型系统 + Fabric.js v7 + Playwright。
 实现：把原图像素坐标、归一化坐标、屏幕坐标拆成独立类型与纯函数，入库只存 6 位小数的归一化值；组件层只做事件与渲染。
-验证：8 条真实浏览器用例，框选、拖动、角点缩放、缩放平移后绘制、换窗口尺寸回读的坐标误差均在 0.008 以内（原图 800px 下约 6px），并借此发现并修复 Fabric 7 origin 默认值变更导致的半框偏移。
+验证：9 条真实浏览器用例，框选、拖动、角点缩放、缩放平移后绘制、换窗口尺寸回读的坐标误差均在 0.008 以内（原图 800px 下约 6px），并借此发现并修复 Fabric 7 origin 默认值变更导致的半框偏移。
 
 **二、上传一致性：状态机 + 补偿 + 定时兜底，失败路径有测试**
 
@@ -150,7 +151,7 @@
 问题：前端改动靠人工点，坐标类回归肉眼看不出来。
 技术：GitHub Actions + Maven + Playwright。
 实现：两个并行 job，后端接 MySQL service 跑 `mvn verify`，前端 `npm ci → typecheck → build → playwright`，失败上传 trace。
-验证：本地按同款命令全绿（40 + 8），远端 run #1 在 1 分 16 秒内通过。
+验证：本地按同款命令全绿（40 + 9），远端 CI 连续两次在 1 分 20 秒内通过。
 
 ## 9. 复现命令
 
