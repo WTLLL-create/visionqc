@@ -80,7 +80,7 @@
 
 后端接口是 route mock，不是真实后端联调。这样能稳定验证前端坐标链路与交互，后端的落库精度、权限、状态机由 40 项 Java 测试覆盖，两边是分开验证的，报告里不合并成"全链路已验证"。
 
-产物：`frontend/test-results/<用例>/trace.zip`（7 份，`--trace on` 那轮）、`annotate-saved.png`、`review-preview.png`。目录已 gitignore。
+产物：`frontend/test-results/<用例>/trace.zip`（8 份，`--trace on` 那轮）、`annotate-saved.png`、`review-preview.png`。目录已 gitignore。
 
 ## 4. 改动三：文件状态与异常恢复
 
