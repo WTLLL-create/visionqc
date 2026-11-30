@@ -117,6 +117,26 @@ pwsh -NoProfile -File .\scripts\e2e-review-workflow.ps1
 
 覆盖：Session + CSRF、真实上传、标注归属、完整状态机、权限矩阵、审核历史、JPA 乐观锁并发（200/409）。
 
+### 浏览器端验收（Playwright）
+
+```powershell
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+真实 Chromium 里操作 Fabric 画布：框选、拖动、角点缩放、滚轮缩放、平移、保存后刷新回读、换窗口尺寸、审核预览层位置。
+接口用固定夹具（`e2e/support/mock-api.ts`）返回，保证坐标断言可重复；后端落库与权限由 Java 集成测试覆盖。
+失败时自动留 trace 与截图，产物在 `frontend/test-results/`（已 gitignore）。
+
+### 持续集成
+
+`.github/workflows/ci.yml` 在 push 与 PR 时执行两个 job：
+
+- 后端：JDK 17 + Maven + MySQL 8.4 service，`mvn verify`
+- 前端：Node 22，`npm ci` → `typecheck` → `build` → Playwright（Chromium），上传测试报告
+
 ## 功能一览
 
 | 能力 | 说明 |

@@ -195,4 +195,27 @@ class AnnotationIntegrationTest {
                         .with(user("reviewer").roles("REVIEWER")).with(csrf()))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void 其他质检员不能读取或修改未分配给自己的任务() throws Exception {
+        User other = support.createUser("INSPECTOR");
+        RequestPostProcessor asOther = user(TestSupport.appUser(other, "INSPECTOR"));
+
+        mockMvc.perform(get("/api/v1/tasks/{id}/annotations", taskId)
+                        .with(asOther))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/tasks/{id}/annotations", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"annotations":[
+                                  {"categoryId":1,"x":0.1,"y":0.1,"w":0.1,"h":0.1,
+                                   "imgWidth":800,"imgHeight":600,"note":"越权写入"}
+                                ]}
+                                """)
+                        .with(asOther).with(csrf()))
+                .andExpect(status().isForbidden());
+
+        assertThat(annotationRepository.countByTaskId(taskId)).isZero();
+    }
 }

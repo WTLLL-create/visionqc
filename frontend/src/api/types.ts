@@ -137,13 +137,15 @@ export interface Annotation {
   updatedAt: string | null
 }
 
-/** 保存标注时的单条输入（归一化坐标 0~1） */
+/** 保存标注时的单条输入：归一化坐标 0~1，imgWidth/imgHeight 后端必填 */
 export interface AnnotationInput {
   categoryId: number
   x: number
   y: number
   w: number
   h: number
+  imgWidth: number
+  imgHeight: number
   note?: string | null
 }
 

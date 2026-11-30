@@ -26,3 +26,9 @@ backend/src/main/resources/application-local.yml
 # 本地运行产物
 /storage/
 *.sql.gz
+# Playwright 运行产物（截图/trace/report 只在 CI 或本地查看，不进仓库）
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/.playwright/
+

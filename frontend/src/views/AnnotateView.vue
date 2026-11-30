@@ -50,7 +50,7 @@
     </div>
 
     <div class="body">
-      <div class="canvas-wrap" ref="wrapEl" v-loading="loading">
+      <div class="canvas-wrap" ref="wrapEl" v-loading="loading" :data-ready="ready ? 'yes' : 'no'">
         <canvas ref="canvasEl"></canvas>
         <div v-if="!loading && errors" class="error-tip">{{ errors }}</div>
       </div>
@@ -58,11 +58,11 @@
       <div class="side">
         <h4>标注列表</h4>
         <el-empty v-if="!rectList.length" description="还没有标注框" :image-size="60" />
-        <div v-for="(item, idx) in rectList" :key="item.id" class="rect-item"
-             :class="{ active: item.id === activeRect?.id }" @click="selectRect(item)">
+        <div v-for="(item, idx) in rectList" :key="item.annoId" class="rect-item"
+             :class="{ active: item.annoId === activeRect?.annoId }" @click="selectRect(item)">
           <div class="rect-title">
             <span>#{{ idx + 1 }} {{ categoryName(item.categoryId) }}</span>
-            <el-button link type="danger" :disabled="!editable" @click.stop="removeById(item.id)">删除</el-button>
+            <el-button link type="danger" :disabled="!editable" @click.stop="removeByAnnoId(item.annoId)">删除</el-button>
           </div>
           <div class="rect-sub">
             x={{ item.xNorm.toFixed(3) }}, y={{ item.yNorm.toFixed(3) }},
@@ -84,57 +84,94 @@
   </el-card>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Canvas, FabricImage, Rect, Point } from 'fabric'
-import { getTask, listTaskAnnotations, saveTaskAnnotations, listDefectCategories, startTask, submitTask } from '../api/task'
+import { Canvas, FabricImage, Point, Rect } from 'fabric'
+import type { FabricObject } from 'fabric'
+import {
+  getTask, listTaskAnnotations, saveTaskAnnotations, listDefectCategories, startTask, submitTask
+} from '../api/task'
 import { getImage, imageFileUrl } from '../api/image'
+import type { Annotation, AnnotationInput, DefectCategory, ImageItem, Task } from '../api/types'
+import {
+  MAX_ZOOM, MIN_RECT_PX, MIN_ZOOM, clampPixelRect, isValidNormRect, toNormRect, toPixelRect
+} from '../types/canvas'
 
 const route = useRoute()
 const router = useRouter()
 const taskId = Number(route.params.taskId)
 
-const wrapEl = ref()
-const canvasEl = ref()
+const wrapEl = ref<HTMLDivElement | null>(null)
+const canvasEl = ref<HTMLCanvasElement | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const acting = ref(false)
 const errors = ref('')
-const task = ref(null)
-const image = ref(null)
-const categories = ref([])
-const rectList = ref([])
+/** 画布初始化 + 底图 + 标注都就绪后才置 true，E2E 用它判断可以开始操作 */
+const ready = ref(false)
+const task = ref<Task | null>(null)
+const image = ref<ImageItem | null>(null)
+const categories = ref<DefectCategory[]>([])
+const rectList = ref<NormRectItem[]>([])
 const rectCount = computed(() => rectList.value.length)
 const zoomPercent = ref(100)
 const drawMode = ref(false)
 const panMode = ref(false)
-const activeRect = ref(null)
-const activeCategoryId = ref(null)
+const activeRect = ref<AnnoRect | null>(null)
+const activeCategoryId = ref<number | null>(null)
 const activeNote = ref('')
-const editable = computed(() => task.value && ['NEW', 'ASSIGNED', 'IN_PROGRESS', 'REJECTED'].includes(task.value.status))
+const editable = computed(
+  () => !!task.value && (['NEW', 'ASSIGNED', 'IN_PROGRESS', 'REJECTED'] as string[]).includes(task.value.status)
+)
 
-let canvas = null
-let baseImage = null
+/** Fabric 矩形叠加业务字段：categoryId / note 仅前端持有，annoId 只在本次会话内稳定 */
+type AnnoRect = Rect & { categoryId: number | null; note: string; annoId: number }
+/** 右侧列表项：归一化坐标 + 展示用内容 */
+interface NormRectItem {
+  annoId: number
+  categoryId: number | null
+  note: string
+  xNorm: number
+  yNorm: number
+  wNorm: number
+  hNorm: number
+}
+
+/** 把 Fabric 事件对象收敛成我们真正用到的字段，避免依赖具体泛型 */
+interface PointerEventLike {
+  e: MouseEvent
+  scenePoint?: Point
+  target?: FabricObject | null
+  selected?: FabricObject[]
+}
+
+let canvas: Canvas | null = null
+let baseImage: FabricImage | null = null
 let drawing = false
-let startPoint = null
-let currentRect = null
+let startPoint: Point | null = null
+let currentRect: AnnoRect | null = null
 let panning = false
-let lastPan = null
+let lastPan: { x: number; y: number } | null = null
 let suppressNoteSync = false
+/** 用户手动缩放/平移过之后，容器尺寸变化不再自动 fit，避免打断当前视图 */
+let userAdjustedView = false
+let resizeObserver: ResizeObserver | null = null
 
-const categoryMap = computed(() => Object.fromEntries(categories.value.map((c) => [c.id, c.name])))
+const categoryMap = computed(() => Object.fromEntries(categories.value.map((c) => [c.id, c.name])) as Record<number, string>)
 
-function categoryName(id) {
+function categoryName(id: number | null): string {
+  if (id == null) return '未分类'
   return categoryMap.value[id] || `类别#${id}`
 }
 
-function goBack() {
+function goBack(): void {
   router.back()
 }
 
-function initCanvas() {
+function initCanvas(): void {
+  if (!canvasEl.value) return
   canvas = new Canvas(canvasEl.value, {
     backgroundColor: '#202225',
     preserveObjectStacking: true,
@@ -144,54 +181,70 @@ function initCanvas() {
   bindEvents()
 }
 
-function resizeCanvas() {
+function resizeCanvas(): void {
   if (!canvas || !wrapEl.value) return
-  const w = Math.max(wrapEl.value.clientWidth, 400)
-  const h = Math.max(wrapEl.value.clientHeight, 400)
-  canvas.setDimensions({ width: w, height: h })
+  const width = Math.max(wrapEl.value.clientWidth, 1)
+  const height = Math.max(wrapEl.value.clientHeight, 1)
+  canvas.setDimensions({ width, height })
 }
 
-function bindEvents() {
+/**
+ * 容器尺寸变化时同步画布尺寸；若用户没手动调过视图，顺带重新适应窗口。
+ * 首次渲染时卡片布局未稳定，容器会从 0/最小值涨到实际宽度，只 resize 不 fit 会让底图缩在一角。
+ */
+function onContainerResize(): void {
+  if (!canvas) return
+  const beforeW = canvas.getWidth()
+  const beforeH = canvas.getHeight()
+  resizeCanvas()
+  if (canvas.getWidth() === beforeW && canvas.getHeight() === beforeH) return
+  if (image.value && !userAdjustedView) fitView()
+}
+
+function bindEvents(): void {
+  if (!canvas) return
   canvas.on('mouse:wheel', (opt) => {
-    const e = opt.e
+    const e = (opt as unknown as { e: WheelEvent }).e
     e.preventDefault()
     e.stopPropagation()
     const factor = 1 - e.deltaY / 500
-    let zoom = canvas.getZoom() * factor
-    zoom = Math.min(Math.max(zoom, 0.05), 5)
-    canvas.zoomToPoint(new Point(e.offsetX, e.offsetY), zoom)
+    let zoom = canvas!.getZoom() * factor
+    zoom = Math.min(Math.max(zoom, MIN_ZOOM), MAX_ZOOM)
+    userAdjustedView = true
+    canvas!.zoomToPoint(new Point(e.offsetX, e.offsetY), zoom)
     zoomPercent.value = zoom * 100
   })
 
   canvas.on('mouse:down', (opt) => {
-    const e = opt.e
+    const { e, target } = opt as unknown as PointerEventLike
     if (panMode.value || e.altKey || e.button === 1) {
       panning = true
+      userAdjustedView = true
       lastPan = { x: e.clientX, y: e.clientY }
-      canvas.selection = false
-      canvas.discardActiveObject()
+      canvas!.selection = false
+      canvas!.discardActiveObject()
       suppressNoteSync = true
       setActive(null)
       suppressNoteSync = false
       return
     }
-    if (drawMode.value && editable.value && !opt.target) {
-      startDraw(opt)
+    if (drawMode.value && editable.value && !target) {
+      startDraw(opt as unknown as PointerEventLike)
     }
   })
 
   canvas.on('mouse:move', (opt) => {
-    const e = opt.e
+    const { e } = opt as unknown as PointerEventLike
     if (panning && lastPan) {
-      const vpt = canvas.viewportTransform
+      const vpt = canvas!.viewportTransform
       vpt[4] += e.clientX - lastPan.x
       vpt[5] += e.clientY - lastPan.y
-      canvas.setViewportTransform(vpt)
+      canvas!.setViewportTransform(vpt)
       lastPan = { x: e.clientX, y: e.clientY }
       return
     }
-    if (drawing && currentRect) {
-      const p = clampScenePoint(scenePointFromOpt(opt))
+    if (drawing && currentRect && startPoint) {
+      const p = clampScenePoint(scenePointFromEvent(opt as unknown as PointerEventLike))
       const left = Math.min(startPoint.x, p.x)
       const top = Math.min(startPoint.y, p.y)
       currentRect.set({
@@ -201,7 +254,7 @@ function bindEvents() {
         height: Math.abs(p.y - startPoint.y)
       })
       currentRect.setCoords()
-      canvas.requestRenderAll()
+      canvas!.requestRenderAll()
     }
   })
 
@@ -209,7 +262,7 @@ function bindEvents() {
     if (panning) {
       panning = false
       lastPan = null
-      canvas.selection = true
+      canvas!.selection = true
       return
     }
     if (drawing && currentRect) {
@@ -217,15 +270,16 @@ function bindEvents() {
     }
   })
 
-  canvas.on('selection:created', (opt) => onSelection(opt.selected?.[0]))
-  canvas.on('selection:updated', (opt) => onSelection(opt.selected?.[0]))
+  canvas.on('selection:created', (opt) => onSelection((opt as unknown as PointerEventLike).selected?.[0]))
+  canvas.on('selection:updated', (opt) => onSelection((opt as unknown as PointerEventLike).selected?.[0]))
   canvas.on('selection:cleared', () => {
     if (!suppressNoteSync) setActive(null)
   })
 
   canvas.on('object:modified', (opt) => {
-    if (opt.target && opt.target !== baseImage) {
-      clampObject(opt.target)
+    const target = (opt as unknown as PointerEventLike).target
+    if (target && target !== baseImage) {
+      clampObject(target as AnnoRect)
       syncRectList()
     }
   })
@@ -233,43 +287,67 @@ function bindEvents() {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('resize', resizeCanvas)
+  if (wrapEl.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => onContainerResize())
+    resizeObserver.observe(wrapEl.value)
+  }
 }
 
-function onKeyDown(e) {
+function onKeyDown(e: KeyboardEvent): void {
   if ((e.key === 'Delete' || e.key === 'Backspace') && activeRect.value && editable.value) {
     e.preventDefault()
     deleteActive()
   }
 }
 
-function onKeyUp(e) {
-  if (e.code === 'Space') {
-    canvas.defaultCursor = 'default'
-  }
+function onKeyUp(): void {
+  if (canvas) canvas.defaultCursor = 'default'
 }
 
-function scenePointFromOpt(opt) {
-  // Fabric v6/v7 事件对象自带 scenePoint（图像坐标系，不含缩放/平移）
-  if (opt?.scenePoint) return { x: opt.scenePoint.x, y: opt.scenePoint.y }
-  const e = opt?.e || opt
-  const r = canvas.upperCanvasEl.getBoundingClientRect()
+/** 屏幕坐标 → 原图像素坐标：优先用 Fabric 的 scenePoint，缺失时按 viewportTransform 反算 */
+function scenePointFromEvent(opt: PointerEventLike): Point {
+  if (opt.scenePoint) return new Point(opt.scenePoint.x, opt.scenePoint.y)
+  if (!canvas) return new Point(0, 0)
+  const e = opt.e
+  const rect = canvas.upperCanvasEl.getBoundingClientRect()
   const vpt = canvas.viewportTransform
-  return {
-    x: (e.clientX - r.left - vpt[4]) / vpt[0],
-    y: (e.clientY - r.top - vpt[5]) / vpt[3]
-  }
+  return new Point(
+    (e.clientX - rect.left - vpt[4]) / vpt[0],
+    (e.clientY - rect.top - vpt[5]) / vpt[3]
+  )
 }
 
-function clampScenePoint(p) {
+function clampScenePoint(p: Point): Point {
   if (!image.value) return p
+  return new Point(
+    Math.min(Math.max(p.x, 0), image.value.width),
+    Math.min(Math.max(p.y, 0), image.value.height)
+  )
+}
+
+/**
+ * Fabric 7 把 originX/originY 的默认值改成了 center（v6 是 left/top）。
+ * 业务里 left/top 一律表示矩形左上角，这里必须显式固定，否则：
+ * 画框会偏离鼠标半个宽高、存进库的坐标整体偏移半个框。
+ */
+function baseRectStyle() {
   return {
-    x: Math.min(Math.max(p.x, 0), image.value.width),
-    y: Math.min(Math.max(p.y, 0), image.value.height)
+    originX: 'left' as const,
+    originY: 'top' as const,
+    fill: 'rgba(231, 76, 60, 0.12)',
+    stroke: '#e74c3c',
+    strokeWidth: 2,
+    strokeUniform: true,
+    lockRotation: true,
+    cornerSize: 10,
+    transparentCorners: false,
+    cornerColor: '#e74c3c',
+    borderColor: '#e74c3c'
   }
 }
 
-function startDraw(opt) {
-  const p = clampScenePoint(scenePointFromOpt(opt))
+function startDraw(opt: PointerEventLike): void {
+  const p = clampScenePoint(scenePointFromEvent(opt))
   startPoint = p
   drawing = true
   currentRect = new Rect({
@@ -277,30 +355,22 @@ function startDraw(opt) {
     top: p.y,
     width: 0,
     height: 0,
-    fill: 'rgba(231, 76, 60, 0.12)',
-    stroke: '#e74c3c',
-    strokeWidth: 2,
-    strokeUniform: true,
-    lockRotation: true,
+    ...baseRectStyle(),
     selectable: false,
-    evented: false,
-    cornerSize: 10,
-    transparentCorners: false,
-    cornerColor: '#e74c3c',
-    borderColor: '#e74c3c'
-  })
-  canvas.add(currentRect)
-  canvas.requestRenderAll()
+    evented: false
+  }) as AnnoRect
+  canvas!.add(currentRect)
+  canvas!.requestRenderAll()
 }
 
-function finishDraw() {
+function finishDraw(): void {
   drawing = false
   if (!currentRect) return
   const rect = currentRect
   currentRect = null
-  if (rect.width < 4 || rect.height < 4) {
-    canvas.remove(rect)
-    canvas.requestRenderAll()
+  if (rect.width < MIN_RECT_PX || rect.height < MIN_RECT_PX) {
+    canvas!.remove(rect)
+    canvas!.requestRenderAll()
     return
   }
   clampObject(rect)
@@ -311,121 +381,134 @@ function finishDraw() {
     note: ''
   })
   rect.setCoords()
-  canvas.setActiveObject(rect)
-  canvas.requestRenderAll()
+  canvas!.setActiveObject(rect)
+  canvas!.requestRenderAll()
   drawMode.value = false
   onSelection(rect)
   syncRectList()
 }
 
-function clampObject(obj) {
+/** 用原图像素坐标夹取，避免框被拖出图片边界后存进非法归一化值 */
+function clampObject(obj: AnnoRect): void {
   if (!image.value) return
-  const w = obj.width * obj.scaleX
-  const h = obj.height * obj.scaleY
-  let left = obj.left
-  let top = obj.top
-  if (left < 0) left = 0
-  if (top < 0) top = 0
-  if (left + w > image.value.width) left = image.value.width - w
-  if (top + h > image.value.height) top = image.value.height - h
-  obj.set({ left, top })
+  const clamped = clampPixelRect(
+    {
+      left: obj.left,
+      top: obj.top,
+      width: obj.width * obj.scaleX,
+      height: obj.height * obj.scaleY
+    },
+    { width: image.value.width, height: image.value.height }
+  )
+  obj.set({ left: clamped.left, top: clamped.top })
   obj.setCoords()
 }
 
-function onSelection(obj) {
+function onSelection(obj: FabricObject | undefined): void {
   if (!obj || obj === baseImage) {
     setActive(null)
     return
   }
-  setActive(obj)
+  const rect = obj as AnnoRect
+  setActive(rect)
   suppressNoteSync = true
-  activeCategoryId.value = obj.categoryId ?? (categories.value[0]?.id ?? null)
-  activeNote.value = obj.note || ''
+  activeCategoryId.value = rect.categoryId ?? (categories.value[0]?.id ?? null)
+  activeNote.value = rect.note || ''
   suppressNoteSync = false
 }
 
-function setActive(obj) {
-  activeRect.value = obj || null
+function setActive(obj: AnnoRect | null): void {
+  activeRect.value = obj
   if (!obj) {
     activeCategoryId.value = null
     activeNote.value = ''
   }
 }
 
-function applyCategory(id) {
+function applyCategory(id: number | null): void {
   if (!activeRect.value) return
   activeRect.value.categoryId = id
   syncRectList()
 }
 
-function applyNote() {
+function applyNote(): void {
   if (suppressNoteSync || !activeRect.value) return
   activeRect.value.note = activeNote.value
   syncRectList()
 }
 
-function deleteActive() {
+function deleteActive(): void {
   if (!activeRect.value) return
-  canvas.remove(activeRect.value)
+  canvas!.remove(activeRect.value as unknown as FabricObject)
   setActive(null)
-  canvas.discardActiveObject()
-  canvas.requestRenderAll()
+  canvas!.discardActiveObject()
+  canvas!.requestRenderAll()
   syncRectList()
 }
 
-function removeById(id) {
-  const obj = canvas.getObjects().find((o) => o.id === id && o !== baseImage)
+function removeByAnnoId(annoId: number): void {
+  const obj = canvas?.getObjects().find((o) => (o as AnnoRect).annoId === annoId && o !== baseImage)
   if (obj) {
-    canvas.remove(obj)
-    if (activeRect.value?.id === id) setActive(null)
-    canvas.discardActiveObject()
-    canvas.requestRenderAll()
+    canvas!.remove(obj)
+    if (activeRect.value?.annoId === annoId) setActive(null)
+    canvas!.discardActiveObject()
+    canvas!.requestRenderAll()
     syncRectList()
   }
 }
 
-function selectRect(item) {
-  const obj = canvas.getObjects().find((o) => o.id === item.id)
+function selectRect(item: NormRectItem): void {
+  const obj = canvas?.getObjects().find((o) => (o as AnnoRect).annoId === item.annoId)
   if (obj) {
-    canvas.setActiveObject(obj)
-    canvas.requestRenderAll()
+    canvas!.setActiveObject(obj)
+    canvas!.requestRenderAll()
     onSelection(obj)
   }
 }
 
-/** 给每个矩形分配稳定 id（仅前端使用），并同步右侧列表 */
+/** 给每个矩形分配稳定 id（仅前端使用），并同步右侧列表（归一化坐标） */
 let rectSeq = 1
-function syncRectList() {
+function syncRectList(): void {
   if (!canvas || !image.value) return
-  const items = canvas.getObjects()
+  const size = { width: image.value.width, height: image.value.height }
+  const items: NormRectItem[] = canvas.getObjects()
     .filter((o) => o !== baseImage && o.type === 'rect')
     .map((o) => {
-      if (!o.id) o.id = rectSeq++
+      const rect = o as AnnoRect
+      if (!rect.annoId) rect.annoId = rectSeq++
+      const norm = toNormRect(
+        { left: rect.left, top: rect.top, width: rect.width * rect.scaleX, height: rect.height * rect.scaleY },
+        size
+      )
       return {
-        id: o.id,
-        categoryId: o.categoryId,
-        note: o.note || '',
-        xNorm: o.left / image.value.width,
-        yNorm: o.top / image.value.height,
-        wNorm: (o.width * o.scaleX) / image.value.width,
-        hNorm: (o.height * o.scaleY) / image.value.height
+        annoId: rect.annoId,
+        categoryId: rect.categoryId,
+        note: rect.note || '',
+        xNorm: norm.x,
+        yNorm: norm.y,
+        wNorm: norm.w,
+        hNorm: norm.h
       }
     })
   rectList.value = items
 }
 
-function zoomBy(delta) {
-  const zoom = Math.min(Math.max(canvas.getZoom() * (1 + delta), 0.05), 5)
+function zoomBy(delta: number): void {
+  if (!canvas) return
+  userAdjustedView = true
+  const zoom = Math.min(Math.max(canvas.getZoom() * (1 + delta), MIN_ZOOM), MAX_ZOOM)
   canvas.zoomToPoint(new Point(canvas.getWidth() / 2, canvas.getHeight() / 2), zoom)
   zoomPercent.value = zoom * 100
 }
 
-function resetZoom() {
+function resetZoom(): void {
+  if (!canvas) return
+  userAdjustedView = true
   canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
   zoomPercent.value = 100
 }
 
-function fitView() {
+function fitView(): void {
   if (!canvas || !image.value) return
   const cw = canvas.getWidth()
   const ch = canvas.getHeight()
@@ -438,22 +521,22 @@ function fitView() {
   zoomPercent.value = scale * 100
 }
 
-function toggleDraw() {
+function toggleDraw(): void {
   drawMode.value = !drawMode.value
   if (drawMode.value) {
     panMode.value = false
-    canvas.selection = false
-    canvas.discardActiveObject()
+    canvas!.selection = false
+    canvas!.discardActiveObject()
     setActive(null)
-    canvas.defaultCursor = 'crosshair'
+    canvas!.defaultCursor = 'crosshair'
   } else {
-    canvas.selection = true
-    canvas.defaultCursor = 'default'
+    canvas!.selection = true
+    canvas!.defaultCursor = 'default'
   }
 }
 
-async function loadImage() {
-  if (!task.value) return
+async function loadImage(): Promise<void> {
+  if (!task.value || !canvas) return
   image.value = await getImage(task.value.imageId)
   const img = await FabricImage.fromURL(imageFileUrl(image.value.id))
   img.set({ left: 0, top: 0, originX: 'left', originY: 'top', selectable: false, evented: false })
@@ -464,33 +547,25 @@ async function loadImage() {
   canvas.requestRenderAll()
 }
 
-function addRectFromAnnotation(a) {
-  if (!image.value) return
+function addRectFromAnnotation(a: Annotation): void {
+  if (!image.value || !canvas) return
+  const pixel = toPixelRect({ x: a.xNorm, y: a.yNorm, w: a.wNorm, h: a.hNorm }, image.value)
   const rect = new Rect({
-    left: a.xNorm * image.value.width,
-    top: a.yNorm * image.value.height,
-    width: a.wNorm * image.value.width,
-    height: a.hNorm * image.value.height,
-    fill: 'rgba(231, 76, 60, 0.12)',
-    stroke: '#e74c3c',
-    strokeWidth: 2,
-    strokeUniform: true,
-    lockRotation: true,
-    cornerSize: 10,
-    transparentCorners: false,
-    cornerColor: '#e74c3c',
-    borderColor: '#e74c3c'
-  })
-  rect.set({ categoryId: a.categoryId, note: a.note || '', id: rectSeq++ })
+    left: pixel.left,
+    top: pixel.top,
+    width: pixel.width,
+    height: pixel.height,
+    ...baseRectStyle()
+  }) as AnnoRect
+  rect.set({ categoryId: a.categoryId, note: a.note || '', annoId: rectSeq++ })
   canvas.add(rect)
   rect.setCoords()
 }
 
-async function loadAnnotations() {
-  if (!task.value) return
-  // 清空旧矩形（保留底图）
+async function loadAnnotations(): Promise<void> {
+  if (!task.value || !canvas) return
   canvas.getObjects().forEach((o) => {
-    if (o !== baseImage) canvas.remove(o)
+    if (o !== baseImage) canvas!.remove(o)
   })
   setActive(null)
   const list = await listTaskAnnotations(taskId)
@@ -500,28 +575,43 @@ async function loadAnnotations() {
   canvas.discardActiveObject()
 }
 
-async function save() {
-  if (!editable.value) return false
-  const items = canvas.getObjects()
+function collectPayload(): AnnotationInput[] | null {
+  if (!image.value || !canvas) return null
+  const size = { width: image.value.width, height: image.value.height }
+  const items: AnnotationInput[] = canvas.getObjects()
     .filter((o) => o !== baseImage && o.type === 'rect')
-    .map((o) => ({
-      categoryId: o.categoryId || categories.value[0]?.id,
-      x: round6(o.left / image.value.width),
-      y: round6(o.top / image.value.height),
-      w: round6((o.width * o.scaleX) / image.value.width),
-      h: round6((o.height * o.scaleY) / image.value.height),
-      imgWidth: image.value.width,
-      imgHeight: image.value.height,
-      note: o.note || ''
-    }))
+    .map((o) => {
+      const rect = o as AnnoRect
+      const norm = toNormRect(
+        { left: rect.left, top: rect.top, width: rect.width * rect.scaleX, height: rect.height * rect.scaleY },
+        size
+      )
+      return {
+        categoryId: rect.categoryId || categories.value[0]?.id,
+        x: norm.x,
+        y: norm.y,
+        w: norm.w,
+        h: norm.h,
+        imgWidth: size.width,
+        imgHeight: size.height,
+        note: rect.note || ''
+      }
+    })
   if (items.some((i) => !i.categoryId)) {
     ElMessage.warning('存在未选择缺陷类别的标注框')
-    return false
+    return null
   }
-  if (items.some((i) => i.x + i.w > 1.000001 || i.y + i.h > 1.000001 || i.w <= 0 || i.h <= 0)) {
+  if (items.some((i) => !isValidNormRect({ x: i.x, y: i.y, w: i.w, h: i.h }))) {
     ElMessage.warning('存在越界标注框，请调整后再保存')
-    return false
+    return null
   }
+  return items
+}
+
+async function save(): Promise<boolean> {
+  if (!editable.value) return false
+  const items = collectPayload()
+  if (!items) return false
   saving.value = true
   try {
     await saveTaskAnnotations(taskId, items)
@@ -534,7 +624,7 @@ async function save() {
 }
 
 /** 提交/通过后锁定画布上的矩形，避免用户误以为还能编辑 */
-function applyReadOnly() {
+function applyReadOnly(): void {
   if (!canvas) return
   canvas.getObjects().forEach((o) => {
     if (o !== baseImage) o.set({ selectable: editable.value, evented: editable.value })
@@ -546,10 +636,13 @@ function applyReadOnly() {
   canvas.requestRenderAll()
 }
 
-async function startWork() {
+async function startWork(): Promise<void> {
+  if (!task.value) return
   try {
     await ElMessageBox.confirm('开始后任务进入 IN_PROGRESS，可绘制并保存标注。', '开始标注', { type: 'info' })
-  } catch { return }
+  } catch {
+    return
+  }
   acting.value = true
   try {
     task.value = await startTask(taskId, { version: task.value.version, comment: '开始处理' })
@@ -560,7 +653,8 @@ async function startWork() {
   }
 }
 
-async function submitReview() {
+async function submitReview(): Promise<void> {
+  if (!task.value) return
   if (!rectCount.value) {
     ElMessage.warning('至少需要一个标注框才能提交审核')
     return
@@ -571,7 +665,9 @@ async function submitReview() {
     await ElMessageBox.confirm(
       `将提交 ${rectCount.value} 个标注框进入审核。提交后需等待审核，不能直接修改。`,
       '提交审核', { type: 'warning' })
-  } catch { return }
+  } catch {
+    return
+  }
   acting.value = true
   try {
     task.value = await submitTask(taskId, { version: task.value.version, comment: '标注完成，提交审核' })
@@ -582,12 +678,9 @@ async function submitReview() {
   }
 }
 
-function round6(v) {
-  return Math.round(v * 1e6) / 1e6
-}
-
-async function boot() {
+async function boot(): Promise<void> {
   loading.value = true
+  ready.value = false
   errors.value = ''
   try {
     task.value = await getTask(taskId)
@@ -597,8 +690,10 @@ async function boot() {
     await loadImage()
     await loadAnnotations()
     applyReadOnly()
+    ready.value = true
   } catch (e) {
-    errors.value = '加载失败：' + (e?.response?.data?.message || e.message || '未知错误')
+    const err = e as { response?: { data?: { message?: string } }; message?: string }
+    errors.value = '加载失败：' + (err.response?.data?.message || err.message || '未知错误')
   } finally {
     loading.value = false
   }
@@ -610,6 +705,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('resize', resizeCanvas)
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   if (canvas) {
     canvas.dispose()
     canvas = null
