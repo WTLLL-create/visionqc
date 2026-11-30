@@ -33,7 +33,7 @@
 - 保存前用 `isValidNormRect` 做整批校验，越界框直接拦在本地，不发请求。
 - `vue-tsc` 的 `noUnusedLocals` / `noUnusedParameters` 打开，改造过程中确实抓到问题（见下）。
 
-### 改造中发现并修掉的两个真实 bug
+### 改造中发现并修掉的问题
 
 **1）Fabric 7 把 `originX/originY` 的默认值改成了 `center`（v6 是 `left/top`）。**
 
@@ -45,9 +45,9 @@
 
 这个问题是被 Playwright 用例逼出来的：在画布上按"框中心"拖动，结果框没移动、反而被放大了——因为那个点在 Fabric 眼里是右下角控制点。修复方式是在 `baseRectStyle()` 里显式固定 `originX: 'left'`、`originY: 'top'`，绘制与回读共用同一份样式。
 
-**2）画布首次 fitView 用了未稳定的容器尺寸。**
+**2）画布尺寸变化后不重新适配视图。**
 
-`onMounted` 时卡片布局还没落定，`wrapEl.clientWidth` 取到最小值，`fitView()` 按 400px 宽算出缩放比；容器随后撑开，但只在 `window.resize` 时才重算，底图就一直缩在左上角。修复：用 `ResizeObserver` 监听容器，尺寸变化时同步画布并重新 fit；用户手动缩放/平移过之后不再自动 fit（`userAdjustedView` 标记），避免打断操作。
+原来只在 `window.resize` 时改画布尺寸，`viewportTransform` 保持不变：窗口变宽或变窄之后，底图不再居中，极端情况下会有一截落在可视区外；`onMounted` 里如果容器还没完成布局，`fitView` 也没有第二次重算的机会。修复：用 `ResizeObserver` 监听容器，尺寸变化时同步画布并在用户没手动调过视图时重新 fit；用户手动缩放/平移过则保留当前视图（`userAdjustedView` 标记）。
 
 **3）类型镜像与后端契约不一致（改造时才暴露）。**
 
@@ -111,7 +111,7 @@
 
 | 项目 | 命令 | 结果 |
 | --- | --- | --- |
-| 后端 | `mvn test`（MySQL 8.4 容器） | 40 通过 / 0 失败 / 0 跳过，约 20s |
+| 后端 | `mvn test`（MySQL 8.4 容器） | 40 通过 / 0 失败 / 0 跳过，测试执行约 20s |
 | 前端类型 | `npm run typecheck` | 0 错误 |
 | 前端构建 | `npm run build` | 成功（有 echarts 造成的 >500kB chunk 警告，非错误） |
 | 依赖一致性 | `npm ci` | 183 包，lockfile 与 package.json 一致 |
@@ -136,7 +136,7 @@
 问题：画布缩放/平移后坐标容易漂，审核预览和标注页对不上。
 技术：TypeScript 类型系统 + Fabric.js v7 + Playwright。
 实现：把原图像素坐标、归一化坐标、屏幕坐标拆成独立类型与纯函数，入库只存 6 位小数的归一化值；组件层只做事件与渲染。
-验证：8 条真实浏览器用例，框选、拖动、角点缩放、缩放平移后绘制、换窗口尺寸回读的坐标误差均在 0.006 以内（原图 800px 下约 5px），并借此发现并修复 Fabric 7 origin 默认值变更导致的半框偏移。
+验证：8 条真实浏览器用例，框选、拖动、角点缩放、缩放平移后绘制、换窗口尺寸回读的坐标误差均在 0.008 以内（原图 800px 下约 6px），并借此发现并修复 Fabric 7 origin 默认值变更导致的半框偏移。
 
 **二、上传一致性：状态机 + 补偿 + 定时兜底，失败路径有测试**
 
