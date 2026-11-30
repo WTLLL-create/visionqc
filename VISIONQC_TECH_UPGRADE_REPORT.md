@@ -117,10 +117,11 @@
 | 依赖一致性 | `npm ci` | 183 包，lockfile 与 package.json 一致 |
 | 浏览器验收 | `npx playwright test` | 8 通过 / 0 失败，约 11s |
 | Workflow 语法 | PyYAML 解析 | 两个 job、push/PR 触发器均正确 |
+| CI 远端 | GitHub Actions run #1（提交 5f98552） | 成功，1m16s，两个 job 均绿 |
 
 ## 7. 尚未验证 / 已知边界
 
-1. **CI 没有在 GitHub 上真实跑过**。本机按 workflow 里的同款命令逐条执行并通过，YAML 也做了语法校验，但"Actions 跑绿"要等 push 后看第一次运行结果。
+1. **CI 只在 push 场景跑过一次**。远端 run #1（5f98552）1 分 16 秒通过，两个 job 都绿；PR 触发已配置，但还没有真实 PR 验证。
 2. **Playwright 的后端是 mock**。真实后端联调仍依赖 `scripts/e2e-upload-regression.ps1`、`scripts/e2e-review-workflow.ps1`（需要整套 compose 起后端，本轮未重跑）和 40 项 Java 测试。
 3. **只测了 Chromium**。Safari / Firefox 未测，Canvas 事件在触屏设备上的行为也未测。
 4. **"上传中重启"是定时任务兜底验证**，不是真的 kill -9 进程注入；进程被杀时正在写的暂存文件在 1 小时后才会被清。
@@ -149,7 +150,7 @@
 问题：前端改动靠人工点，坐标类回归肉眼看不出来。
 技术：GitHub Actions + Maven + Playwright。
 实现：两个并行 job，后端接 MySQL service 跑 `mvn verify`，前端 `npm ci → typecheck → build → playwright`，失败上传 trace。
-验证：本地按同款命令全绿（40 + 8），PR 触发已配置（首次远端运行待确认）。
+验证：本地按同款命令全绿（40 + 8），远端 run #1 在 1 分 16 秒内通过。
 
 ## 9. 复现命令
 
