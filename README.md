@@ -24,6 +24,13 @@ visionqc/
 | Node.js | 18+ |
 | MySQL | 8.0+ |
 
+## 样本工作台
+
+登录后，在同一套 VisionQC 的左侧菜单打开「样本工作台」，可查看 120 张公开 VisA 样本，并切换到「正确率盲测」。图库 6 类、60 张正常、60 张缺陷；盲测只衡量本次人工判定，不等于审核通过率、模型准确率或生产良率。样本只读，不会写入客户批次。
+
+Docker Compose 会把根目录的 release-samples 只读挂载到后端。用 Maven 单独启动时，请把环境变量 VQC_SAMPLE_DIR 指向仓库的 release-samples 目录。样本由 Amazon Science 发布，已缩放、重编码并清除原始元数据；来源和 CC BY 4.0 声明见 release-samples/ATTRIBUTION.txt。
+
+
 ## 快速启动
 
 ### 方式一：Docker 一键部署（推荐）

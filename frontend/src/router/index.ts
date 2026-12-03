@@ -30,6 +30,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'my-tasks', name: 'myTasks', component: () => import('../views/MyTaskListView.vue'), meta: { roles: ['INSPECTOR', 'ADMIN'] } },
       { path: 'review', name: 'review', component: () => import('../views/ReviewView.vue'), meta: { roles: ['REVIEWER', 'ADMIN'] } },
       { path: 'review-history', name: 'reviewHistory', component: () => import('../views/ReviewHistoryView.vue'), meta: { roles: ['REVIEWER', 'ADMIN'] } },
+      { path: 'samples', name: 'samples', component: () => import('../views/SampleWorkspaceView.vue') },
       { path: 'stats', name: 'stats', component: () => import('../views/StatsView.vue'), meta: { roles: ['ADMIN', 'REVIEWER'] } }
     ]
   },

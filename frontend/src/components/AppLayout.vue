@@ -28,6 +28,7 @@
         <el-menu-item v-if="auth.has('ADMIN') || auth.has('REVIEWER')" index="/stats">
           <span>质量统计看板</span>
         </el-menu-item>
+        <el-menu-item index="/samples"><span>样本工作台</span></el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

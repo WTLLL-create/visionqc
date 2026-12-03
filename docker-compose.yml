@@ -36,6 +36,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ${MYSQL_APP_USER:-vqc}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_APP_PASSWORD:-change-me-app}
       APP_STORAGE_ROOT: /data/vqc-storage
+      VQC_SAMPLE_DIR: /data/release-samples
       APP_SEED_ADMIN: "true"
       APP_SEED_DEMO: "true"
       APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-change-me-admin}
@@ -47,6 +48,7 @@ services:
       - "18080:8080"
     volumes:
       - vqc-storage:/data/vqc-storage
+      - ./release-samples:/data/release-samples:ro
     restart: unless-stopped
 
   # 前端：Nginx 托管构建产物，/api 反向代理到后端（同源部署，Session Cookie 认证无需跨域配置）
