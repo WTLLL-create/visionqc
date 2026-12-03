@@ -1,0 +1,52 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${VQC_MYSQL_ROOT_PASSWORD:?Set VQC_MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: visionqc
+      MYSQL_USER: visionqc
+      MYSQL_PASSWORD: ${VQC_DATABASE_PASSWORD:?Set VQC_DATABASE_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+      start_period: 20s
+    restart: unless-stopped
+  backend:
+    build: ./backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: release
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/visionqc?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: visionqc
+      SPRING_DATASOURCE_PASSWORD: ${VQC_DATABASE_PASSWORD:?Set VQC_DATABASE_PASSWORD}
+      VQC_BOOTSTRAP_USERNAME: ${VQC_BOOTSTRAP_USERNAME:?Set VQC_BOOTSTRAP_USERNAME}
+      VQC_BOOTSTRAP_PASSWORD: ${VQC_BOOTSTRAP_PASSWORD:?Set VQC_BOOTSTRAP_PASSWORD}
+      VQC_SAMPLE_DIR: /data/release-samples
+      VQC_SECURE_COOKIE: ${VQC_SECURE_COOKIE:-true}
+      APP_STORAGE_ROOT: /data/vqc-storage
+    volumes:
+      - sample-uploads:/data/vqc-storage
+      - ../release-samples:/data/release-samples:ro
+    networks: [data, web]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports:
+      - "127.0.0.1:${VQC_HTTP_PORT:-8088}:80"
+    networks: [web]
+    restart: unless-stopped
+volumes:
+  mysql-data:
+  sample-uploads:
+networks:
+  data:
+    internal: true
+  web:

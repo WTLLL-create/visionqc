@@ -1,0 +1,7 @@
+Visual Anomaly (VisA) by Yang Zou, Jongheon Jeong, Latha Pemula, Dongqing Zhang, Onkar Dabeer / Amazon Science.
+https://registry.opendata.aws/visa/
+https://github.com/amazon-science/spot-diff
+Licensed CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Changes: Subset of 120 images, resized and JPEG-reencoded from decoded pixels with EXIF/GPS, XMP, IPTC, comments and other original metadata omitted; release filenames replaced with neutral identifiers.
+60 normal and 60 anomalous, 20 per category. This intentional balance does not represent industrial yield. No company/customer data imported.
+Individual source paths and checksums: manifest.json.
